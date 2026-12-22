@@ -637,15 +637,26 @@ impl ExpectClientHello {
         let suite = if self.config.ignore_client_order {
             suitable_suites_iter.find(|suite| client_suites.contains(&suite.suite()))
         } else {
-            let suitable_suites = suitable_suites_iter.collect::<Vec<_>>();
-            client_suites
-                .iter()
-                .find_map(|client_suite| {
-                    suitable_suites
-                        .iter()
-                        .find(|x| *client_suite == x.suite())
-                })
-                .copied()
+            // Go crypto/tls's choice: the server's order, with ChaCha20 first unless this CPU
+            // has AES-GCM and the client's first suite known here is AES-GCM.
+            let aes_preferred = aes_gcm_in_hardware()
+                && client_suites
+                    .iter()
+                    .find_map(|id| {
+                        self.config
+                            .provider
+                            .cipher_suites
+                            .iter()
+                            .find(|suite| suite.suite() == *id)
+                    })
+                    .is_some_and(|suite| !is_chacha20(suite.suite()));
+            let mut suitable_suites = suitable_suites_iter.collect::<Vec<_>>();
+            if !aes_preferred {
+                suitable_suites.sort_by_key(|suite| !is_chacha20(suite.suite()));
+            }
+            suitable_suites
+                .into_iter()
+                .find(|suite| client_suites.contains(&suite.suite()))
         }
         .ok_or(PeerIncompatible::NoCipherSuitesInCommon)?;
 
@@ -799,4 +810,24 @@ pub(super) fn process_client_hello<'m>(
 pub(crate) enum HandshakeHashOrBuffer {
     Buffer(HandshakeHashBuffer),
     Hash(HandshakeHash),
+}
+
+fn is_chacha20(suite: CipherSuite) -> bool {
+    matches!(
+        suite,
+        CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+            | CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256
+            | CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256
+    )
+}
+
+/// Go's `hasAESGCMHardwareSupport`.
+fn aes_gcm_in_hardware() -> bool {
+    #[cfg(all(feature = "std", any(target_arch = "x86", target_arch = "x86_64")))]
+    return std::is_x86_feature_detected!("aes") && std::is_x86_feature_detected!("pclmulqdq");
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    return std::arch::is_aarch64_feature_detected!("aes")
+        && std::arch::is_aarch64_feature_detected!("pmull");
+    #[allow(unreachable_code)]
+    false
 }
