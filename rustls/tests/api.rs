@@ -868,6 +868,134 @@ fn server_can_get_client_cert_after_resumption() {
     }
 }
 
+/// As Go crypto/tls: a resumed client presents no certificate, so the one of its session goes
+/// through the verifier again, and a session that no longer satisfies it is not resumed.
+#[test]
+fn a_resumed_client_is_authenticated_again() {
+    #[derive(Debug)]
+    struct After(u64);
+    impl rustls::time_provider::TimeProvider for After {
+        fn current_time(&self) -> Option<UnixTime> {
+            Some(UnixTime::since_unix_epoch(core::time::Duration::from_secs(
+                self.0,
+            )))
+        }
+    }
+
+    let provider = provider::default_provider();
+    let kt = KeyType::Rsa2048;
+    let verifier = |ca: KeyType, mandatory: bool| {
+        let builder = webpki_client_verifier_builder(get_client_root_store(ca), &provider);
+        match mandatory {
+            true => builder,
+            false => builder.allow_unauthenticated(),
+        }
+        .build()
+        .unwrap()
+    };
+    let required = verifier(kt, true);
+    let optional = verifier(kt, false);
+    let other_ca = verifier(KeyType::EcdsaP256, true);
+    let other_ca_optional = verifier(KeyType::EcdsaP256, false);
+    let none = rustls::server::WebPkiClientVerifier::no_client_auth();
+    // The test certificates are good until 4096.
+    let (now, expired) = (1_800_000_000, 70_000_000_000);
+    let unknown = Error::InvalidCertificate(CertificateError::UnknownIssuer);
+
+    for version in rustls::ALL_VERSIONS {
+        for tickets in [false, true] {
+            let ticketer = provider::Ticketer::new().unwrap();
+            let storage = rustls::server::ServerSessionMemoryCache::new(32);
+            let server = |verifier: &Arc<dyn rustls::server::danger::ClientCertVerifier>, time| {
+                let mut config = ServerConfig::builder_with_details(
+                    Arc::new(provider.clone()),
+                    Arc::new(After(time)),
+                )
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_client_cert_verifier(verifier.clone())
+                .with_single_cert(kt.get_chain(), kt.get_key())
+                .unwrap();
+                config.session_storage = storage.clone();
+                if tickets {
+                    config.ticketer = ticketer.clone();
+                }
+                Arc::new(config)
+            };
+            // The second handshake of a client whose first one was with `first`.
+            let second = |authenticated: bool, first, then| {
+                let client = Arc::new(match authenticated {
+                    true => make_client_config_with_versions_with_auth(kt, &[version], &provider),
+                    false => make_client_config_with_versions(kt, &[version], &provider),
+                });
+                let (mut near, mut far) = make_pair_for_arc_configs(&client, &server(first, now));
+                do_handshake(&mut near, &mut far);
+                let (verifier, time) = then;
+                let (mut near, mut far) =
+                    make_pair_for_arc_configs(&client, &server(verifier, time));
+                do_handshake_until_error(&mut near, &mut far)
+                    .map(|_| {
+                        let certified = far.peer_certificates().is_some();
+                        (far.handshake_kind().unwrap(), certified)
+                    })
+                    .map_err(|error| match error {
+                        ErrorFromPeer::Server(error) => error,
+                        ErrorFromPeer::Client(error) => panic!("client: {error}"),
+                    })
+            };
+            let case = format!("{version:?}, tickets: {tickets}");
+            let resumed = |certified| Ok((HandshakeKind::Resumed, certified));
+
+            assert_eq!(
+                second(true, &required, (&required, now)),
+                resumed(true),
+                "{case}"
+            );
+            assert_eq!(
+                second(true, &optional, (&required, now)),
+                resumed(true),
+                "{case}"
+            );
+            assert_eq!(
+                second(false, &optional, (&optional, now)),
+                resumed(false),
+                "{case}"
+            );
+            assert_eq!(second(false, &none, (&none, now)), resumed(false), "{case}");
+
+            assert_eq!(
+                second(true, &required, (&other_ca, now)),
+                Err(unknown.clone()),
+                "{case}"
+            );
+            assert_eq!(
+                second(true, &optional, (&other_ca_optional, now)),
+                Err(unknown.clone()),
+                "{case}"
+            );
+            assert!(
+                matches!(
+                    second(true, &required, (&required, expired)),
+                    Err(Error::InvalidCertificate(
+                        CertificateError::Expired | CertificateError::ExpiredContext { .. }
+                    ))
+                ),
+                "{case}"
+            );
+            assert_eq!(
+                second(false, &optional, (&required, now)),
+                Err(Error::NoCertificatesPresented),
+                "{case}"
+            );
+            assert_eq!(
+                second(true, &required, (&none, now)),
+                Ok((HandshakeKind::Full, false)),
+                "{case}"
+            );
+        }
+    }
+}
+
 #[test]
 fn resumption_combinations() {
     let provider = provider::default_provider();

@@ -302,6 +302,7 @@ mod client_hello {
                         })
                         .filter(|resumedata| {
                             hs::can_resume(self.suite.into(), &cx.data.sni, false, resumedata)
+                                && hs::client_still_authenticated(&self.config, resumedata)
                         });
 
                     let Some(resume) = maybe_resume_data else {

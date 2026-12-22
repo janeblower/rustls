@@ -57,6 +57,28 @@ pub(super) fn can_resume(
         && resumedata.sni == persist::Binding::sni(suite.hash_provider(), sni.as_ref())
 }
 
+/// Whether the client of `resumedata` would still be let in: its certificate is not asked for
+/// again, and the verifier or the time may have changed since.
+///
+/// As Go crypto/tls, a session this turns down gets a full handshake.
+pub(super) fn client_still_authenticated(
+    config: &ServerConfig,
+    resumedata: &persist::ServerSessionValue,
+) -> bool {
+    let verifier = &config.verifier;
+    let Some(chain) = &resumedata.client_cert_chain else {
+        return !verifier.offer_client_auth() || !verifier.client_auth_mandatory();
+    };
+    let Some((end_entity, intermediates)) = chain.split_first() else {
+        return false;
+    };
+    verifier.offer_client_auth()
+        && config
+            .current_time()
+            .and_then(|now| verifier.verify_client_cert(end_entity, intermediates, now))
+            .is_ok()
+}
+
 #[derive(Default)]
 pub(super) struct ExtensionProcessing {
     // extensions to reply with

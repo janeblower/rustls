@@ -13,7 +13,9 @@
 >   its own order (TLS 1.2: the client's first);
 > - the first TLS 1.3 session ticket has an empty nonce and a TLS 1.2 ticket no lifetime hint;
 > - a ticket holds the server name and ALPN protocol as fixed-length hashes, so that its length,
->   like that of Go's tickets, does not depend on them.
+>   like that of Go's tickets, does not depend on them;
+> - a session is resumed only if its client certificate still satisfies the `ClientCertVerifier`
+>   at the current time (and is there, if one is required); otherwise the handshake is a full one.
 >
 > Rebasing on a new rustls release: `git rebase --onto v/<new> v/0.23.49 ours/0.23.49` into a
 > branch `ours/<new>`; the commits touch `msgs/handshake.rs` (field order of `ServerExtensions` and

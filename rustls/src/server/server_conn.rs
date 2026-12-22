@@ -281,15 +281,10 @@ impl<'a> ClientHello<'a> {
 /// * `ServerConfig::verifier` -- client authentication requirements,
 /// * [`ServerConfig::cert_resolver`] -- server identities.
 ///
-/// To illustrate, imagine two `ServerConfig`s `A` and `B`.  `A` requires
-/// client authentication, `B` does not.  If `A` and `B` shared a resumption store,
-/// it would be possible for a session originated by `B` (that is, an unauthenticated client)
-/// to be inserted into the store, and then resumed by `A`.  This would give a false
-/// impression to the user of `A` that the client was authenticated.  This is possible
-/// whether the resumption is performed statefully (via [`ServerConfig::session_storage`])
-/// or statelessly (via [`ServerConfig::ticketer`]).
-///
-/// _Unlike_ `ClientConfig`, rustls does not enforce any policy here.
+/// This fork passes the client's certificate of a session through `ServerConfig::verifier` again
+/// before resuming it, statefully or statelessly, and makes a full handshake if the verifier
+/// refuses it, or if it requires a certificate and the session has none.  Nothing is enforced
+/// about the server's identity.
 ///
 /// [`RootCertStore`]: crate::RootCertStore
 /// [`ServerSessionMemoryCache`]: crate::server::handy::ServerSessionMemoryCache

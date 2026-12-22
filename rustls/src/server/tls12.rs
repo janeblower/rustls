@@ -155,6 +155,7 @@ mod client_hello {
                 .and_then(|x| persist::ServerSessionValue::read_bytes(&Zeroizing::new(x)).ok())
                 .filter(|resumedata| {
                     hs::can_resume(self.suite.into(), &cx.data.sni, self.using_ems, resumedata)
+                        && hs::client_still_authenticated(&self.config, resumedata)
                 });
 
             if let Some(data) = resume_data {
