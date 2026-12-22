@@ -1314,9 +1314,14 @@ impl ExpectFinished {
         cx: &ServerContext<'_>,
         resumption: &KeyScheduleResumption,
         config: &ServerConfig,
+        index: usize,
     ) -> Result<(), Error> {
         let secure_random = config.provider.secure_random;
-        let nonce = rand::random_vec(secure_random, 32)?;
+        // Go crypto/tls sends one ticket, with an empty nonce; later ones need nonces of their own.
+        let nonce = match index {
+            0 => Vec::new(),
+            _ => rand::random_vec(secure_random, 32)?,
+        };
         let age_add = rand::random_u32(secure_random)?;
 
         let now = config.current_time()?;
@@ -1400,8 +1405,15 @@ impl State<ServerConnectionData> for ExpectFinished {
             key_schedule_before_finished.into_traffic(self.transcript.current_hash());
 
         let mut flight = HandshakeFlightTls13::new(&mut self.transcript);
-        for _ in 0..self.send_tickets {
-            Self::emit_ticket(&mut flight, self.suite, cx, &resumption, &self.config)?;
+        for index in 0..self.send_tickets {
+            Self::emit_ticket(
+                &mut flight,
+                self.suite,
+                cx,
+                &resumption,
+                &self.config,
+                index,
+            )?;
         }
         flight.finish(cx.common);
 

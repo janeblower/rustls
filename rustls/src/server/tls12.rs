@@ -794,7 +794,8 @@ fn emit_ticket(
     let ticket = ticketer
         .encrypt(&plain)
         .unwrap_or_default();
-    let ticket_lifetime = ticketer.lifetime();
+    // As Go crypto/tls: no hint.
+    let ticket_lifetime = 0;
 
     let m = Message {
         version: ProtocolVersion::TLSv1_2,

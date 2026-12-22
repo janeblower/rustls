@@ -4799,9 +4799,9 @@ fn vectored_write_for_server_handshake_with_half_rtt_data() {
     {
         let mut pipe = OtherSession::new(&mut client);
         let wrlen = server.write_tls(&mut pipe).unwrap();
-        // 2 tickets, a record each
-        assert_eq!(wrlen, 206);
-        assert_eq!(pipe.writevs, vec![vec![103, 103]]);
+        // 2 tickets, a record each; the first with an empty nonce
+        assert_eq!(wrlen, 174);
+        assert_eq!(pipe.writevs, vec![vec![71, 103]]);
     }
 
     assert!(!server.is_handshaking());
@@ -4846,8 +4846,8 @@ fn check_half_rtt_does_not_work(server_config: ServerConfig) {
     {
         let mut pipe = OtherSession::new(&mut client);
         let wrlen = server.write_tls(&mut pipe).unwrap();
-        assert_eq!(wrlen, 280);
-        assert_eq!(pipe.writevs, vec![vec![103, 103, 42, 32]]);
+        assert_eq!(wrlen, 248);
+        assert_eq!(pipe.writevs, vec![vec![71, 103, 42, 32]]);
     }
 
     assert!(!server.is_handshaking());
