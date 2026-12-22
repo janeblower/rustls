@@ -21,8 +21,8 @@ use crate::msgs::enums::{Compression, ExtensionType, NamedGroup};
 #[cfg(feature = "tls12")]
 use crate::msgs::handshake::SessionId;
 use crate::msgs::handshake::{
-    ClientHelloPayload, HandshakePayload, KeyExchangeAlgorithm, ProtocolName, Random,
-    ServerExtensions, ServerExtensionsInput, ServerNamePayload, SingleProtocolName,
+    ClientHelloPayload, HandshakePayload, KeyExchangeAlgorithm, KeyShareEntry, ProtocolName,
+    Random, ServerExtensions, ServerExtensionsInput, ServerNamePayload, SingleProtocolName,
     TransportParameters,
 };
 use crate::msgs::message::{Message, MessagePayload};
@@ -470,6 +470,10 @@ impl ExpectClientHello {
                     .named_groups
                     .as_deref()
                     .unwrap_or_default(),
+                client_hello
+                    .key_shares
+                    .as_deref()
+                    .unwrap_or_default(),
                 &client_hello.cipher_suites,
             )
             .map_err(|incompat| {
@@ -558,6 +562,7 @@ impl ExpectClientHello {
         sig_key_algorithm: SignatureAlgorithm,
         protocol: Protocol,
         client_groups: &[NamedGroup],
+        client_shares: &[KeyShareEntry],
         client_suites: &[CipherSuite],
     ) -> Result<(SupportedCipherSuite, &'static dyn SupportedKxGroup), PeerIncompatible> {
         // Determine which `KeyExchangeAlgorithm`s are theoretically possible, based
@@ -680,7 +685,36 @@ impl ExpectClientHello {
             true
         });
 
-        let skxg = preferred_group.or(supported_groups.first().copied());
+        let skxg = if self.config.ignore_client_order {
+            preferred_group.or(supported_groups.first().copied())
+        } else if selected_version == ProtocolVersion::TLSv1_3 {
+            // Go crypto/tls's choice: post-quantum first, then a group the client sent a
+            // share for (no HelloRetryRequest), then the server's order.
+            let mut groups = self
+                .config
+                .provider
+                .kx_groups
+                .iter()
+                .filter(|skxg| {
+                    supported_groups
+                        .iter()
+                        .any(|g| g.name() == skxg.name())
+                })
+                .collect::<Vec<_>>();
+            groups.sort_by_key(|skxg| {
+                let name = skxg.name();
+                (
+                    !is_post_quantum(name),
+                    !client_shares
+                        .iter()
+                        .any(|share| share.group == name),
+                )
+            });
+            groups.first().map(|&&skxg| skxg)
+        } else {
+            // Go takes the client's first supported curve in TLS 1.2.
+            supported_groups.first().copied()
+        };
         if selected_version == ProtocolVersion::TLSv1_3 {
             // This unwrap is structurally guaranteed by the early return for `!ffdhe_possible && !ecdhe_possible`
             return Ok((*suite, skxg.unwrap()));
@@ -810,6 +844,13 @@ pub(super) fn process_client_hello<'m>(
 pub(crate) enum HandshakeHashOrBuffer {
     Buffer(HandshakeHashBuffer),
     Hash(HandshakeHash),
+}
+
+fn is_post_quantum(group: NamedGroup) -> bool {
+    matches!(
+        group,
+        NamedGroup::X25519MLKEM768 | NamedGroup::secp256r1MLKEM768 | NamedGroup::secp384r1MLKEM1024
+    )
 }
 
 fn is_chacha20(suite: CipherSuite) -> bool {

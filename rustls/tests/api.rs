@@ -7006,11 +7006,13 @@ fn test_client_sends_share_for_less_preferred_group() {
     );
     client_config_2.resumption = Resumption::store(shared_storage.clone());
 
-    let server_config = make_server_config_with_kx_groups(
+    let mut server_config = make_server_config_with_kx_groups(
         KeyType::Rsa2048,
         provider::ALL_KX_GROUPS.to_vec(),
         &provider,
     );
+    // Go's choice would take the secp256r1 share without a HelloRetryRequest.
+    server_config.ignore_client_order = true;
 
     // first handshake
     let (mut client_1, mut server) = make_pair_for_configs(client_config_1, server_config.clone());
@@ -9737,8 +9739,24 @@ fn test_client_sends_selected_key_shares() {
         ],
         &[provider::kx_group::SECP256R1, provider::kx_group::SECP384R1],
         &[NamedGroup::X25519, NamedGroup::secp256r1],
-        NamedGroup::secp384r1,
-        HandshakeKind::FullWithHelloRetryRequest,
+        NamedGroup::secp256r1,
+        HandshakeKind::Full,
+    );
+}
+
+#[test]
+fn test_server_chooses_group_in_its_order() {
+    static KEY_SHARE_SELECTOR: MockKeyShareSelector = MockKeyShareSelector {
+        hint: None,
+        selection: KeyShareSelection::new().with(0).with(1),
+    };
+    check_key_shares(
+        &KEY_SHARE_SELECTOR,
+        &[provider::kx_group::SECP256R1, provider::kx_group::X25519],
+        &[provider::kx_group::X25519, provider::kx_group::SECP256R1],
+        &[NamedGroup::secp256r1, NamedGroup::X25519],
+        NamedGroup::X25519,
+        HandshakeKind::Full,
     );
 }
 
