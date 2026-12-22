@@ -1130,17 +1130,24 @@ impl<'a, const TLS13: bool> HandshakeFlight<'a, TLS13> {
             .add(&self.body[start_len..]);
     }
 
+    /// Sends every message in a record of its own, as Go crypto/tls does.
     pub(crate) fn finish(self, common: &mut CommonState) {
-        common.send_msg(
-            Message {
-                version: match TLS13 {
-                    true => ProtocolVersion::TLSv1_3,
-                    false => ProtocolVersion::TLSv1_2,
+        let mut rest = &self.body[..];
+        while !rest.is_empty() {
+            let len = 4 + u32::from_be_bytes([0, rest[1], rest[2], rest[3]]) as usize;
+            let (message, tail) = rest.split_at(len);
+            rest = tail;
+            common.send_msg(
+                Message {
+                    version: match TLS13 {
+                        true => ProtocolVersion::TLSv1_3,
+                        false => ProtocolVersion::TLSv1_2,
+                    },
+                    payload: MessagePayload::HandshakeFlight(Payload::Borrowed(message)),
                 },
-                payload: MessagePayload::HandshakeFlight(Payload::new(self.body)),
-            },
-            TLS13,
-        );
+                TLS13,
+            );
+        }
     }
 }
 
