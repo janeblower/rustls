@@ -1,3 +1,27 @@
+> **This is a fork.** Branch `ours/0.23.48` is rustls release 0.23.48 (tag `v/0.23.48`) with
+> five small commits made for [ours](https://github.com/janeblower/ours), so that a rustls
+> server's handshake looks like one of Go's `crypto/tls` (1.26) on the wire:
+>
+> - ServerHello, HelloRetryRequest and EncryptedExtensions list their extensions in Go's order
+>   (`supported_versions` before `key_share`, ALPN before `server_name`, ...);
+> - every handshake message goes in a record of its own, as Go writes them;
+> - a TLS 1.2 server answers the client's `ec_point_formats`;
+> - with `ignore_client_order = false` the server picks the cipher suite as Go does: its own
+>   order, ChaCha20 first unless the CPU has AES-GCM and the client prefers AES-GCM;
+> - the first TLS 1.3 session ticket has an empty nonce and a TLS 1.2 ticket no lifetime hint.
+>
+> Rebasing on a new rustls release: `git rebase --onto v/<new> v/0.23.48 ours/0.23.48` into a
+> branch `ours/<new>`; the commits touch `msgs/handshake.rs` (field order of `ServerExtensions` and
+> `HelloRetryRequestExtensions`), `common_state.rs` (`HandshakeFlight::finish`), `server/hs.rs`
+> and the ticket code of `server/tls12.rs` and `server/tls13.rs`,
+> plus record counts in `tests/api.rs` and `tests/unbuffered.rs`. Run
+> `cargo test -p rustls --no-default-features --features ring,std,tls12,logging` and the ours
+> tests `cargo test -p ours-mod-tls --lib server::tests`, which compare with Go's bytes.
+>
+> The changed files carry these modifications under the original Apache-2.0/ISC/MIT terms. This fork
+> is not published to crates.io and is not supported by the rustls maintainers; report problems
+> with it to the ours project.
+
 <p align="center">
   <img width="460" height="300" src="https://raw.githubusercontent.com/rustls/rustls/main/admin/rustls-logo-web.png">
 </p>
