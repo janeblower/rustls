@@ -395,6 +395,7 @@ mod tests {
         let secret = [0x42u8; 32];
         let ticket = b"resumable ticket";
         let session = persist::ServerSessionValue::new(
+            suite.common.hash_provider,
             None,
             ProtocolVersion::TLSv1_3,
             suite.common.suite,

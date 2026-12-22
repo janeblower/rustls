@@ -5328,6 +5328,33 @@ fn early_data_is_available_on_resumption() {
 }
 
 #[test]
+fn early_data_is_rejected_for_another_alpn_protocol() {
+    let (client_config, server_config) = early_data_configs();
+    let mut client_config = ClientConfig::clone(&client_config);
+    client_config.alpn_protocols = vec![b"one".to_vec(), b"two".to_vec()];
+    let client_config = Arc::new(client_config);
+    let mut first = ServerConfig::clone(&server_config);
+    first.alpn_protocols = vec![b"one".to_vec()];
+    // A clone shares the ticketer.
+    let mut second = first.clone();
+    second.alpn_protocols = vec![b"two".to_vec()];
+
+    let (mut client, mut server) = make_pair_for_arc_configs(&client_config, &Arc::new(first));
+    do_handshake(&mut client, &mut server);
+
+    let (mut client, mut server) = make_pair_for_arc_configs(&client_config, &Arc::new(second));
+    client
+        .early_data()
+        .unwrap()
+        .write_all(b"hello")
+        .unwrap();
+    do_handshake(&mut client, &mut server);
+    assert_eq!(client.handshake_kind(), Some(HandshakeKind::Resumed));
+    assert_eq!(client.alpn_protocol(), Some(&b"two"[..]));
+    assert!(!client.is_early_data_accepted());
+}
+
+#[test]
 fn early_data_not_available_on_server_before_client_hello() {
     let mut server = ServerConnection::new(Arc::new(make_server_config(
         KeyType::Rsa2048,

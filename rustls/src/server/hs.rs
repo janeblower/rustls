@@ -54,7 +54,7 @@ pub(super) fn can_resume(
     // a compatible PSK (if any) and cipher suite."
     resumedata.cipher_suite == suite.suite()
         && (resumedata.extended_ms == using_ems || (resumedata.extended_ms && !using_ems))
-        && &resumedata.sni == sni
+        && resumedata.sni == persist::Binding::sni(suite.hash_provider(), sni.as_ref())
 }
 
 #[derive(Default)]
@@ -905,8 +905,37 @@ fn aes_gcm_in_hardware() -> bool {
 }
 
 #[cfg(test)]
+#[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ticket_resumes_only_for_its_server_name() {
+        use pki_types::UnixTime;
+        let suite = provider::cipher_suite::TLS13_AES_128_GCM_SHA256;
+        let name = |name: &str| {
+            Some(
+                DnsName::try_from(name)
+                    .unwrap()
+                    .to_owned(),
+            )
+        };
+        let ticket = persist::ServerSessionValue::new(
+            suite.hash_provider(),
+            name("example.com").as_ref(),
+            ProtocolVersion::TLSv1_3,
+            suite.suite(),
+            &[0; 32],
+            None,
+            None,
+            Vec::new(),
+            UnixTime::since_unix_epoch(core::time::Duration::from_secs(1)),
+            0,
+        );
+        assert!(can_resume(suite, &name("Example.com"), false, &ticket));
+        assert!(!can_resume(suite, &name("example.org"), false, &ticket));
+        assert!(!can_resume(suite, &None, false, &ticket));
+    }
 
     #[test]
     fn aes_gcm_first_skips_only_what_go_does_not_know() {

@@ -5,9 +5,10 @@ use pki_types::{DnsName, UnixTime};
 use zeroize::Zeroizing;
 
 use crate::client::ResolvesClientCert;
+use crate::crypto::hash::Hash;
 use crate::enums::{CipherSuite, ProtocolVersion};
 use crate::error::InvalidMessage;
-use crate::msgs::base::{MaybeEmpty, PayloadU8, PayloadU16};
+use crate::msgs::base::{PayloadU8, PayloadU16};
 use crate::msgs::codec::{Codec, Reader};
 #[cfg(feature = "tls12")]
 use crate::msgs::handshake::SessionId;
@@ -340,14 +341,58 @@ static MAX_TICKET_LIFETIME: u32 = 7 * 24 * 60 * 60;
 static MAX_FRESHNESS_SKEW_MS: u32 = 60 * 1000;
 
 // --- Server types ---
+
+/// A server name or ALPN protocol as a ticket holds it: hashed to a fixed length, so that the
+/// ticket's length does not give it away (Go's tickets hold neither).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Binding([u8; 8]);
+
+impl Binding {
+    pub(crate) fn sni(hash: &dyn Hash, sni: Option<&DnsName<'_>>) -> Self {
+        let name: Option<&str> = sni.map(AsRef::as_ref);
+        Self::new(
+            hash,
+            name.map(|name| name.to_ascii_lowercase().into_bytes())
+                .as_deref(),
+        )
+    }
+
+    pub(crate) fn alpn(hash: &dyn Hash, alpn: Option<&ProtocolName>) -> Self {
+        Self::new(hash, alpn.map(AsRef::as_ref))
+    }
+
+    fn new(hash: &dyn Hash, value: Option<&[u8]>) -> Self {
+        let mut input = Vec::from([u8::from(value.is_some())]);
+        input.extend_from_slice(value.unwrap_or_default());
+        let mut binding = [0; 8];
+        binding.copy_from_slice(&hash.hash(&input).as_ref()[..8]);
+        Self(binding)
+    }
+}
+
+impl Codec<'_> for Binding {
+    fn encode(&self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.0);
+    }
+
+    fn read(r: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
+        let mut binding = [0; 8];
+        binding.copy_from_slice(
+            r.take(8)
+                .ok_or(InvalidMessage::MissingData("Binding"))?,
+        );
+        Ok(Self(binding))
+    }
+}
+
 pub struct ServerSessionValue {
-    pub(crate) sni: Option<DnsName<'static>>,
+    pub(crate) sni: Binding,
     pub(crate) version: ProtocolVersion,
     pub(crate) cipher_suite: CipherSuite,
     pub(crate) master_secret: Zeroizing<PayloadU8>,
     pub(crate) extended_ms: bool,
     pub(crate) client_cert_chain: Option<CertificateChain<'static>>,
-    pub(crate) alpn: Option<PayloadU8>,
+    pub(crate) alpn: Binding,
     pub(crate) application_data: PayloadU16,
     pub creation_time_sec: u64,
     pub(crate) age_obfuscation_offset: u32,
@@ -386,13 +431,7 @@ impl fmt::Debug for ServerSessionValue {
 
 impl Codec<'_> for ServerSessionValue {
     fn encode(&self, bytes: &mut Vec<u8>) {
-        if let Some(sni) = &self.sni {
-            1u8.encode(bytes);
-            let sni_bytes: &str = sni.as_ref();
-            PayloadU8::<MaybeEmpty>::encode_slice(sni_bytes.as_bytes(), bytes);
-        } else {
-            0u8.encode(bytes);
-        }
+        self.sni.encode(bytes);
         self.version.encode(bytes);
         self.cipher_suite.encode(bytes);
         self.master_secret.encode(bytes);
@@ -403,12 +442,7 @@ impl Codec<'_> for ServerSessionValue {
         } else {
             0u8.encode(bytes);
         }
-        if let Some(alpn) = &self.alpn {
-            1u8.encode(bytes);
-            alpn.encode(bytes);
-        } else {
-            0u8.encode(bytes);
-        }
+        self.alpn.encode(bytes);
         self.application_data.encode(bytes);
         self.creation_time_sec.encode(bytes);
         self.age_obfuscation_offset
@@ -416,19 +450,7 @@ impl Codec<'_> for ServerSessionValue {
     }
 
     fn read(r: &mut Reader<'_>) -> Result<Self, InvalidMessage> {
-        let has_sni = u8::read(r)?;
-        let sni = if has_sni == 1 {
-            let dns_name = PayloadU8::<MaybeEmpty>::read(r)?;
-            let dns_name = match DnsName::try_from(dns_name.0.as_slice()) {
-                Ok(dns_name) => dns_name.to_owned(),
-                Err(_) => return Err(InvalidMessage::InvalidServerName),
-            };
-
-            Some(dns_name)
-        } else {
-            None
-        };
-
+        let sni = Binding::read(r)?;
         let v = ProtocolVersion::read(r)?;
         let cs = CipherSuite::read(r)?;
         let ms = Zeroizing::new(PayloadU8::read(r)?);
@@ -439,12 +461,7 @@ impl Codec<'_> for ServerSessionValue {
         } else {
             None
         };
-        let has_alpn = u8::read(r)? == 1;
-        let alpn = if has_alpn {
-            Some(PayloadU8::read(r)?)
-        } else {
-            None
-        };
+        let alpn = Binding::read(r)?;
         let application_data = PayloadU16::read(r)?;
         let creation_time_sec = u64::read(r)?;
         let age_obfuscation_offset = u32::read(r)?;
@@ -467,6 +484,7 @@ impl Codec<'_> for ServerSessionValue {
 
 impl ServerSessionValue {
     pub(crate) fn new(
+        hash: &dyn Hash,
         sni: Option<&DnsName<'_>>,
         v: ProtocolVersion,
         cs: CipherSuite,
@@ -478,13 +496,13 @@ impl ServerSessionValue {
         age_obfuscation_offset: u32,
     ) -> Self {
         Self {
-            sni: sni.map(|dns| dns.to_owned()),
+            sni: Binding::sni(hash, sni),
             version: v,
             cipher_suite: cs,
             master_secret: Zeroizing::new(PayloadU8::new(ms.to_vec())),
             extended_ms: false,
             client_cert_chain,
-            alpn: alpn.map(|p| PayloadU8::new(p.as_ref().to_vec())),
+            alpn: Binding::alpn(hash, alpn.as_ref()),
             application_data: PayloadU16::new(application_data),
             creation_time_sec: creation_time.as_secs(),
             age_obfuscation_offset,
@@ -520,6 +538,7 @@ impl ServerSessionValue {
 }
 
 #[cfg(test)]
+#[macro_rules_attribute::apply(test_for_each_provider)]
 mod tests {
     use super::*;
 
@@ -528,6 +547,7 @@ mod tests {
     fn serversessionvalue_is_debug() {
         use std::{format, println, vec};
         let ssv = ServerSessionValue::new(
+            &provider::hash::SHA256,
             None,
             ProtocolVersion::TLSv1_3,
             CipherSuite::TLS13_AES_128_GCM_SHA256,
@@ -547,7 +567,8 @@ mod tests {
     #[test]
     fn serversessionvalue_no_sni() {
         let bytes = [
-            0x00, 0x03, 0x03, 0xc0, 0x23, 0x03, 0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0x03, 0x03, 0xc0, 0x23, 0x03, 0x01,
+            0x02, 0x03, 0x00, 0x00, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0x00, 0x00,
             0x12, 0x23, 0x34, 0x45, 0x56, 0x67, 0x78, 0x89, 0xfe, 0xed, 0xf0, 0x0d,
         ];
         let mut rd = Reader::init(&bytes);
@@ -558,11 +579,41 @@ mod tests {
     #[test]
     fn serversessionvalue_with_cert() {
         let bytes = [
-            0x00, 0x03, 0x03, 0xc0, 0x23, 0x03, 0x01, 0x02, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0xaa, 0x03, 0x03, 0xc0, 0x23, 0x03, 0x01,
+            0x02, 0x03, 0x00, 0x00, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0xbb, 0x00, 0x00,
             0x12, 0x23, 0x34, 0x45, 0x56, 0x67, 0x78, 0x89, 0xfe, 0xed, 0xf0, 0x0d,
         ];
         let mut rd = Reader::init(&bytes);
         let ssv = ServerSessionValue::read(&mut rd).unwrap();
         assert_eq!(ssv.get_encoding(), bytes);
+    }
+
+    #[test]
+    fn serversessionvalue_length_hides_sni_and_alpn() {
+        let hash = &provider::hash::SHA256;
+        let encode = |sni: Option<&str>, alpn: Option<&[u8]>| {
+            let sni = sni.map(|name| DnsName::try_from(name).unwrap());
+            ServerSessionValue::new(
+                hash,
+                sni.as_ref(),
+                ProtocolVersion::TLSv1_3,
+                CipherSuite::TLS13_AES_128_GCM_SHA256,
+                &[0xa5; 32],
+                None,
+                alpn.map(|alpn| ProtocolName::from(alpn.to_vec())),
+                Vec::new(),
+                UnixTime::since_unix_epoch(core::time::Duration::from_secs(1)),
+                0,
+            )
+            .get_encoding()
+        };
+        let short = encode(None, None);
+        let long = encode(Some("a-much-longer-name.example.com"), Some(b"http/1.1"));
+        assert_eq!(short.len(), long.len());
+        assert_ne!(short, long);
+        assert_eq!(
+            encode(Some("Example.COM"), Some(b"h2")),
+            encode(Some("example.com"), Some(b"h2"))
+        );
     }
 }

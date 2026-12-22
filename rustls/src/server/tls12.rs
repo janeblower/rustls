@@ -761,6 +761,7 @@ fn get_server_connection_value_tls12(
     let version = ProtocolVersion::TLSv1_2;
 
     let mut v = persist::ServerSessionValue::new(
+        secrets.suite().common.hash_provider,
         cx.data.sni.as_ref(),
         version,
         secrets.suite().common.suite,

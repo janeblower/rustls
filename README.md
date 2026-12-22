@@ -1,5 +1,5 @@
 > **This is a fork.** Branch `ours/0.23.49` is rustls release 0.23.49 (tag `v/0.23.49`) with
-> six small commits made for [ours](https://github.com/janeblower/ours), so that a rustls
+> small commits made for [ours](https://github.com/janeblower/ours), so that a rustls
 > server's handshake looks like one of Go's `crypto/tls` (1.26) on the wire:
 >
 > - ServerHello, HelloRetryRequest and EncryptedExtensions list their extensions in Go's order
@@ -11,12 +11,14 @@
 >   knows is AES-GCM; and the
 >   TLS 1.3 key exchange group: post-quantum first, then one the client sent a share for, then
 >   its own order (TLS 1.2: the client's first);
-> - the first TLS 1.3 session ticket has an empty nonce and a TLS 1.2 ticket no lifetime hint.
+> - the first TLS 1.3 session ticket has an empty nonce and a TLS 1.2 ticket no lifetime hint;
+> - a ticket holds the server name and ALPN protocol as fixed-length hashes, so that its length,
+>   like that of Go's tickets, does not depend on them.
 >
 > Rebasing on a new rustls release: `git rebase --onto v/<new> v/0.23.49 ours/0.23.49` into a
 > branch `ours/<new>`; the commits touch `msgs/handshake.rs` (field order of `ServerExtensions` and
-> `HelloRetryRequestExtensions`), `common_state.rs` (`HandshakeFlight::finish`), `server/hs.rs`
-> and the ticket code of `server/tls12.rs` and `server/tls13.rs`,
+> `HelloRetryRequestExtensions`), `msgs/persist.rs` (`ServerSessionValue`), `common_state.rs`
+> (`HandshakeFlight::finish`), `server/hs.rs` and the ticket code of `server/tls12.rs` and `server/tls13.rs`,
 > plus record counts and group choices in `tests/api.rs` and `tests/unbuffered.rs`. Run
 > `cargo test -p rustls --no-default-features --features ring,std,tls12,logging` and the ours
 > tests `cargo test -p ours-mod-tls --lib server::tests`, which compare with Go's bytes.
