@@ -411,8 +411,7 @@ impl KeyScheduleBeforeFinished {
             current_exporter_secret,
         } = self;
 
-        let resumption_master_secret =
-            ks.derive(SecretKind::ResumptionMasterSecret, hs_hash.as_ref());
+        let resumption = KeyScheduleResumption::new(&ks, &hs_hash);
 
         (
             KeyScheduleTraffic {
@@ -421,10 +420,7 @@ impl KeyScheduleBeforeFinished {
                 current_server_traffic_secret,
                 current_exporter_secret,
             },
-            KeyScheduleResumption {
-                ks: ks.inner,
-                resumption_master_secret,
-            },
+            resumption,
         )
     }
 }
@@ -486,16 +482,25 @@ impl KeyScheduleTrafficWithClientFinishedPending {
             .set_decrypter(&self.handshake_client_traffic_secret, common);
     }
 
+    /// The verify_data the client's Finished must carry after `hs_hash`.
+    pub(crate) fn expected_client_finish(&self, hs_hash: &hash::Output) -> hmac::Tag {
+        self.before_finished
+            .ks
+            .sign_finish(&self.handshake_client_traffic_secret, hs_hash)
+    }
+
+    /// The resumption secret, given the hash up to the client's Finished.
+    pub(crate) fn resumption(&self, hs_hash: &hash::Output) -> KeyScheduleResumption {
+        KeyScheduleResumption::new(&self.before_finished.ks, hs_hash)
+    }
+
     pub(crate) fn sign_client_finish(
         self,
         hs_hash: &hash::Output,
         common: &mut CommonState,
     ) -> (KeyScheduleBeforeFinished, hmac::Tag) {
         debug_assert_eq!(common.side, Side::Server);
-        let tag = self
-            .before_finished
-            .ks
-            .sign_finish(&self.handshake_client_traffic_secret, hs_hash);
+        let tag = self.expected_client_finish(hs_hash);
 
         // Install keying to read future messages.
         self.before_finished.ks.set_decrypter(
@@ -618,6 +623,14 @@ pub(crate) struct KeyScheduleResumption {
 }
 
 impl KeyScheduleResumption {
+    fn new(ks: &KeySchedule, hs_hash: &hash::Output) -> Self {
+        Self {
+            ks: ks.inner,
+            resumption_master_secret: ks
+                .derive(SecretKind::ResumptionMasterSecret, hs_hash.as_ref()),
+        }
+    }
+
     pub(crate) fn derive_ticket_psk(&self, nonce: &[u8]) -> OkmBlock {
         self.ks
             .derive_ticket_psk(&self.resumption_master_secret, nonce)

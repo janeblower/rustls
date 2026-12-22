@@ -12,6 +12,8 @@
 >   TLS 1.3 key exchange group: post-quantum first, then one the client sent a share for, then
 >   its own order (TLS 1.2: the client's first);
 > - the first TLS 1.3 session ticket has an empty nonce and a TLS 1.2 ticket no lifetime hint;
+> - TLS 1.3 tickets over TCP go right after the server's Finished; after the client's, as before, if
+>   the server asked for a certificate or took early data (and in QUIC);
 > - a ticket holds the server name and ALPN protocol as fixed-length hashes, so that its length,
 >   like that of Go's tickets, does not depend on them;
 > - a session is resumed only if its client certificate still satisfies the `ClientCertVerifier`

@@ -4714,6 +4714,8 @@ fn client_rejects_encrypted_extensions_in_server_hello_record() {
     let key_log = Arc::new(KeyLogToVec::new("server"));
     let mut server_config = make_server_config(kt, &provider);
     server_config.key_log = key_log.clone();
+    // Tickets would follow in the same flight, under the traffic secret.
+    server_config.send_tls13_tickets = 0;
     let (mut client, mut server) =
         make_pair_for_configs(make_client_config(kt, &provider), server_config);
 
@@ -4891,6 +4893,60 @@ fn vectored_write_for_client_appdata() {
     );
 }
 
+/// Go crypto/tls sends its ticket right after its Finished, or after the client's if it asked for a
+/// certificate.
+#[test]
+fn tickets_go_in_the_first_flight() {
+    // Tickets the client has before and after the server sees its second flight.
+    let tickets = |client: &Arc<ClientConfig>, server: &Arc<ServerConfig>| {
+        let (mut client, mut server) = make_pair_for_arc_configs(client, server);
+        while !client.wants_write() || client.is_handshaking() {
+            transfer(&mut client, &mut server);
+            server.process_new_packets().unwrap();
+            transfer(&mut server, &mut client);
+            client.process_new_packets().unwrap();
+        }
+        assert!(server.is_handshaking());
+        let first = client.tls13_tickets_received();
+        do_handshake(&mut client, &mut server);
+        (
+            server.handshake_kind().unwrap(),
+            first,
+            client.tls13_tickets_received(),
+        )
+    };
+    let provider = provider::default_provider();
+    let kt = KeyType::Rsa2048;
+    let versions = &[&rustls::version::TLS13];
+    let plain = Arc::new(make_client_config_with_versions(kt, versions, &provider));
+    let server = Arc::new(make_server_config(kt, &provider));
+    assert_eq!(tickets(&plain, &server), (HandshakeKind::Full, 2, 2));
+    assert_eq!(tickets(&plain, &server), (HandshakeKind::Resumed, 2, 2));
+
+    let mut none = ServerConfig::clone(&server);
+    none.send_tls13_tickets = 0;
+    assert_eq!(tickets(&plain, &none.into()).1, 0);
+
+    let retry = make_client_config_with_kx_groups(
+        kt,
+        vec![provider::kx_group::SECP384R1, provider::kx_group::X25519],
+        &provider,
+    );
+    let retrying =
+        make_server_config_with_kx_groups(kt, vec![provider::kx_group::X25519], &provider);
+    assert_eq!(
+        tickets(&retry.into(), &retrying.into()),
+        (HandshakeKind::FullWithHelloRetryRequest, 2, 2)
+    );
+
+    let certified = Arc::new(make_client_config_with_versions_with_auth(
+        kt, versions, &provider,
+    ));
+    let asking = Arc::new(make_server_config_with_mandatory_client_auth(kt, &provider));
+    assert_eq!(tickets(&certified, &asking), (HandshakeKind::Full, 0, 2));
+    assert_eq!(tickets(&certified, &asking), (HandshakeKind::Resumed, 2, 2));
+}
+
 #[test]
 fn vectored_write_for_server_handshake_with_half_rtt_data() {
     let provider = provider::default_provider();
@@ -4918,26 +4974,21 @@ fn vectored_write_for_server_handshake_with_half_rtt_data() {
         // don't assert exact sizes here, to avoid a brittle test
         assert!(wrlen > 2400); // its pretty big (contains cert chain)
         assert_eq!(pipe.writevs.len(), 1); // only one writev
-        assert_eq!(pipe.writevs[0].len(), 8); // server hello/ccs/ee/cert/cert-verify/finished/0.5rtt data x2
+        // server hello/ccs/ee/cert/cert-verify/finished/ticket x2/0.5rtt data x2
+        assert_eq!(pipe.writevs[0].len(), 10);
     }
 
     client.process_new_packets().unwrap();
     transfer(&mut client, &mut server);
     server.process_new_packets().unwrap();
-    {
-        let mut pipe = OtherSession::new(&mut client);
-        let wrlen = server.write_tls(&mut pipe).unwrap();
-        // 2 tickets, a record each; the first with an empty nonce
-        assert_eq!(wrlen, 174);
-        assert_eq!(pipe.writevs, vec![vec![71, 103]]);
-    }
+    assert!(!server.wants_write());
 
     assert!(!server.is_handshaking());
     assert!(!client.is_handshaking());
     check_read(&mut client.reader(), b"012345678901234567890123456789");
 }
 
-fn check_half_rtt_does_not_work(server_config: ServerConfig) {
+fn check_half_rtt_does_not_work(server_config: ServerConfig, second_flight: &[usize]) {
     let (mut client, mut server) = make_pair_for_configs(
         make_client_config_with_auth(KeyType::Rsa2048, &provider::default_provider()),
         server_config,
@@ -4974,8 +5025,8 @@ fn check_half_rtt_does_not_work(server_config: ServerConfig) {
     {
         let mut pipe = OtherSession::new(&mut client);
         let wrlen = server.write_tls(&mut pipe).unwrap();
-        assert_eq!(wrlen, 248);
-        assert_eq!(pipe.writevs, vec![vec![71, 103, 42, 32]]);
+        assert_eq!(wrlen, second_flight.iter().sum());
+        assert_eq!(pipe.writevs, vec![second_flight]);
     }
 
     assert!(!server.is_handshaking());
@@ -4990,14 +5041,15 @@ fn vectored_write_for_server_handshake_no_half_rtt_with_client_auth() {
         &provider::default_provider(),
     );
     server_config.send_half_rtt_data = true; // ask even though it will be ignored
-    check_half_rtt_does_not_work(server_config);
+    // 2 tickets, a record each; the first with an empty nonce
+    check_half_rtt_does_not_work(server_config, &[71, 103, 42, 32]);
 }
 
 #[test]
 fn vectored_write_for_server_handshake_no_half_rtt_by_default() {
     let server_config = make_server_config(KeyType::Rsa2048, &provider::default_provider());
     assert!(!server_config.send_half_rtt_data);
-    check_half_rtt_does_not_work(server_config);
+    check_half_rtt_does_not_work(server_config, &[42, 32]);
 }
 
 #[test]
@@ -7028,7 +7080,8 @@ fn test_client_sends_helloretryrequest() {
         let wrlen = server.write_tls(&mut pipe).unwrap();
         assert!(wrlen > 200);
         assert_eq!(pipe.writevs.len(), 1);
-        assert_eq!(pipe.writevs[0].len(), 5); // server hello / encrypted exts / cert / cert-verify / finished
+        // server hello / encrypted exts / cert / cert-verify / finished / ticket x2
+        assert_eq!(pipe.writevs[0].len(), 7);
     }
 
     assert_eq!(

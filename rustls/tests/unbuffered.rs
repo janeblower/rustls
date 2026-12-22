@@ -1883,8 +1883,6 @@ const TLS13_CLIENT_TRANSCRIPT: &[&str] = &[
     "EncodeTlsData",
     "TransmitTlsData",
     "WriteTraffic",
-    "WriteTraffic",
-    "WriteTraffic",
 ];
 
 const TLS13_SERVER_TRANSCRIPT: &[&str] = &[
@@ -1895,8 +1893,6 @@ const TLS13_SERVER_TRANSCRIPT: &[&str] = &[
     "EncodeTlsData",
     "EncodeTlsData",
     "EncodeTlsData",
-    "TransmitTlsData",
-    "BlockedHandshake",
     "EncodeTlsData",
     "EncodeTlsData",
     "TransmitTlsData",
@@ -1920,8 +1916,6 @@ const TLS13_CLIENT_TRANSCRIPT_FRAGMENTED: &[&str] = &[
     "EncodeTlsData",
     "TransmitTlsData",
     "WriteTraffic",
-    "WriteTraffic",
-    "WriteTraffic",
 ];
 
 const TLS13_SERVER_TRANSCRIPT_FRAGMENTED: &[&str] = &[
@@ -1937,8 +1931,6 @@ const TLS13_SERVER_TRANSCRIPT_FRAGMENTED: &[&str] = &[
     "EncodeTlsData",
     "EncodeTlsData",
     "EncodeTlsData",
-    "TransmitTlsData",
-    "BlockedHandshake",
     "EncodeTlsData",
     "EncodeTlsData",
     "TransmitTlsData",

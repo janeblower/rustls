@@ -39,6 +39,8 @@ use crate::tls13::{
 use crate::{ConnectionTrafficSecrets, compress, rand, verify};
 
 mod client_hello {
+    use core::mem;
+
     use super::*;
     use crate::compress::CertCompressor;
     use crate::crypto::SupportedKxGroup;
@@ -456,6 +458,32 @@ mod client_hello {
             cx.common.check_aligned_handshake()?;
             let key_schedule_traffic =
                 emit_finished_tls13(flight, &self.randoms, cx, key_schedule, &self.config);
+
+            // As Go crypto/tls: without a client certificate to wait for, the client's
+            // Finished is known ahead (RFC 8446 section 4.6.1), so tickets go in this flight.
+            if !doing_client_auth
+                && doing_early_data != EarlyDataDecision::Accepted
+                && !cx.common.is_quic()
+            {
+                let mut transcript = self.transcript.clone();
+                let verify_data =
+                    key_schedule_traffic.expected_client_finish(&transcript.current_hash());
+                transcript.add(
+                    &HandshakeMessagePayload(HandshakePayload::Finished(Payload::new(
+                        verify_data.as_ref(),
+                    )))
+                    .get_encoding(),
+                );
+                let resumption = key_schedule_traffic.resumption(&transcript.current_hash());
+                ExpectFinished::emit_tickets(
+                    &mut transcript,
+                    self.suite,
+                    cx,
+                    &resumption,
+                    &self.config,
+                    mem::take(&mut self.send_tickets),
+                )?;
+            }
 
             if !doing_client_auth && self.config.send_half_rtt_data {
                 // Application data can be sent immediately after Finished, in one
@@ -1319,6 +1347,22 @@ struct ExpectFinished {
 }
 
 impl ExpectFinished {
+    fn emit_tickets(
+        transcript: &mut HandshakeHash,
+        suite: &'static Tls13CipherSuite,
+        cx: &mut ServerContext<'_>,
+        resumption: &KeyScheduleResumption,
+        config: &ServerConfig,
+        count: usize,
+    ) -> Result<(), Error> {
+        let mut flight = HandshakeFlightTls13::new(transcript);
+        for index in 0..count {
+            Self::emit_ticket(&mut flight, suite, cx, resumption, config, index)?;
+        }
+        flight.finish(cx.common);
+        Ok(())
+    }
+
     fn emit_ticket(
         flight: &mut HandshakeFlightTls13<'_>,
         suite: &'static Tls13CipherSuite,
@@ -1415,18 +1459,14 @@ impl State<ServerConnectionData> for ExpectFinished {
         let (key_schedule_traffic, resumption) =
             key_schedule_before_finished.into_traffic(self.transcript.current_hash());
 
-        let mut flight = HandshakeFlightTls13::new(&mut self.transcript);
-        for index in 0..self.send_tickets {
-            Self::emit_ticket(
-                &mut flight,
-                self.suite,
-                cx,
-                &resumption,
-                &self.config,
-                index,
-            )?;
-        }
-        flight.finish(cx.common);
+        Self::emit_tickets(
+            &mut self.transcript,
+            self.suite,
+            cx,
+            &resumption,
+            &self.config,
+            self.send_tickets,
+        )?;
 
         // Application data may now flow, even if we have client auth enabled.
         cx.common
