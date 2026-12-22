@@ -1180,13 +1180,11 @@ pub(crate) struct ServerExtensionsInput<'a> {
 
 extension_struct! {
     pub(crate) struct ServerExtensions<'a> {
-        /// Supported EC point formats (RFC4492)
-        ExtensionType::ECPointFormats =>
-            pub(crate) ec_point_formats: Option<SupportedEcPointFormats>,
-
-        /// Server name indication acknowledgement (RFC6066)
-        ExtensionType::ServerName =>
-            pub(crate) server_name_ack: Option<()>,
+        // Encoded in this order, which is Go crypto/tls's (serverHelloMsg and
+        // encryptedExtensionsMsg); the rest follow.
+        /// Certificate status acknowledgement (RFC6066)
+        ExtensionType::StatusRequest =>
+            pub(crate) certificate_status_request_ack: Option<()>,
 
         /// Session ticket acknowledgement (RFC5077)
         ExtensionType::SessionTicket =>
@@ -1195,9 +1193,17 @@ extension_struct! {
         ExtensionType::RenegotiationInfo =>
             pub(crate) renegotiation_info: Option<PayloadU8>,
 
+        /// Extended master secret is in use (RFC7627)
+        ExtensionType::ExtendedMasterSecret =>
+            pub(crate) extended_master_secret_ack: Option<()>,
+
         /// Selected ALPN protocol (RFC7301)
         ExtensionType::ALProtocolNegotiation =>
             pub(crate) selected_protocol: Option<SingleProtocolName>,
+
+        /// Selected TLS version (RFC8446)
+        ExtensionType::SupportedVersions =>
+            pub(crate) selected_version: Option<ProtocolVersion>,
 
         /// Key exchange server share (RFC8446)
         ExtensionType::KeyShare =>
@@ -1206,26 +1212,6 @@ extension_struct! {
         /// Selected preshared key index (RFC8446)
         ExtensionType::PreSharedKey =>
             pub(crate) preshared_key: Option<u16>,
-
-        /// Required client certificate type (RFC7250)
-        ExtensionType::ClientCertificateType =>
-            pub(crate) client_certificate_type: Option<CertificateType>,
-
-        /// Selected server certificate type (RFC7250)
-        ExtensionType::ServerCertificateType =>
-            pub(crate) server_certificate_type: Option<CertificateType>,
-
-        /// Extended master secret is in use (RFC7627)
-        ExtensionType::ExtendedMasterSecret =>
-            pub(crate) extended_master_secret_ack: Option<()>,
-
-        /// Certificate status acknowledgement (RFC6066)
-        ExtensionType::StatusRequest =>
-            pub(crate) certificate_status_request_ack: Option<()>,
-
-        /// Selected TLS version (RFC8446)
-        ExtensionType::SupportedVersions =>
-            pub(crate) selected_version: Option<ProtocolVersion>,
 
         /// QUIC transport parameters (RFC9001)
         ExtensionType::TransportParameters =>
@@ -1239,13 +1225,29 @@ extension_struct! {
         ExtensionType::EarlyData =>
             pub(crate) early_data_ack: Option<()>,
 
-        /// Ticket request hint (RFC9149)
-        ExtensionType::TicketRequest =>
-            pub(crate) ticket_request: Option<ServerTicketRequestHint>,
+        /// Supported EC point formats (RFC4492)
+        ExtensionType::ECPointFormats =>
+            pub(crate) ec_point_formats: Option<SupportedEcPointFormats>,
 
         /// Encrypted inner client hello response (draft-ietf-tls-esni)
         ExtensionType::EncryptedClientHello =>
             pub(crate) encrypted_client_hello_ack: Option<ServerEncryptedClientHello>,
+
+        /// Server name indication acknowledgement (RFC6066)
+        ExtensionType::ServerName =>
+            pub(crate) server_name_ack: Option<()>,
+
+        /// Required client certificate type (RFC7250)
+        ExtensionType::ClientCertificateType =>
+            pub(crate) client_certificate_type: Option<CertificateType>,
+
+        /// Selected server certificate type (RFC7250)
+        ExtensionType::ServerCertificateType =>
+            pub(crate) server_certificate_type: Option<CertificateType>,
+
+        /// Ticket request hint (RFC9149)
+        ExtensionType::TicketRequest =>
+            pub(crate) ticket_request: Option<ServerTicketRequestHint>,
     } + {
         pub(crate) unknown_extensions: BTreeSet<u16>,
     }
@@ -1454,14 +1456,15 @@ impl TlsListElement for ExtensionType {
 extension_struct! {
     /// A representation of extensions present in a `HelloRetryRequest` message
     pub(crate) struct HelloRetryRequestExtensions<'a> {
-        ExtensionType::KeyShare =>
-            pub(crate) key_share: Option<NamedGroup>,
+        // Go crypto/tls's order.
+        ExtensionType::SupportedVersions =>
+            pub(crate) supported_versions: Option<ProtocolVersion>,
 
         ExtensionType::Cookie =>
             pub(crate) cookie: Option<PayloadU16<NonEmpty>>,
 
-        ExtensionType::SupportedVersions =>
-            pub(crate) supported_versions: Option<ProtocolVersion>,
+        ExtensionType::KeyShare =>
+            pub(crate) key_share: Option<NamedGroup>,
 
         ExtensionType::EncryptedClientHello =>
             pub(crate) encrypted_client_hello: Option<Payload<'a>>,
