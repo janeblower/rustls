@@ -2,6 +2,7 @@ use alloc::boxed::Box;
 use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::mem;
 
 pub(super) use client_hello::CompleteClientHelloHandling;
 use pki_types::UnixTime;
@@ -790,9 +791,7 @@ fn emit_ticket(
     ticketer: &dyn ProducesTickets,
     now: UnixTime,
 ) -> Result<(), Error> {
-    let plain = Zeroizing::new(
-        get_server_connection_value_tls12(secrets, using_ems, cx, now).get_encoding(),
-    );
+    let plain = get_server_connection_value_tls12(secrets, using_ems, cx, now).to_zeroizing_vec();
 
     // If we can't produce a ticket for some reason, we can't
     // report an error. Send an empty one.
@@ -889,10 +888,10 @@ impl State<ServerConnectionData> for ExpectFinished {
 
             let value = get_server_connection_value_tls12(&self.secrets, self.using_ems, cx, now);
 
-            let worked = self
-                .config
-                .session_storage
-                .put(self.session_id.as_ref().to_vec(), value.get_encoding());
+            let worked = self.config.session_storage.put(
+                self.session_id.as_ref().to_vec(),
+                mem::take(&mut *value.to_zeroizing_vec()),
+            );
             #[cfg_attr(not(feature = "logging"), allow(clippy::if_same_then_else))]
             if worked {
                 debug!("Session saved");

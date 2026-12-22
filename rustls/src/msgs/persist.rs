@@ -510,6 +510,23 @@ impl ServerSessionValue {
         }
     }
 
+    /// As `get_encoding`, in a buffer that holds the secret alone: growing one frees copies of it.
+    pub(crate) fn to_zeroizing_vec(&self) -> Zeroizing<Vec<u8>> {
+        let certificates: usize = self
+            .client_cert_chain
+            .iter()
+            .flat_map(|chain| chain.iter())
+            .map(|certificate| 3 + certificate.len())
+            .sum();
+        // The fixed-length fields and the length prefixes take 40 bytes.
+        let capacity =
+            40 + self.master_secret.0.len() + certificates + self.application_data.0.len();
+        let mut bytes = Zeroizing::new(Vec::with_capacity(capacity));
+        self.encode(&mut bytes);
+        debug_assert!(bytes.len() <= capacity);
+        bytes
+    }
+
     #[cfg(feature = "tls12")]
     pub(crate) fn set_extended_ms_used(&mut self) {
         self.extended_ms = true;
@@ -574,6 +591,7 @@ mod tests {
         let mut rd = Reader::init(&bytes);
         let ssv = ServerSessionValue::read(&mut rd).unwrap();
         assert_eq!(ssv.get_encoding(), bytes);
+        assert_eq!(*ssv.to_zeroizing_vec(), bytes);
     }
 
     #[test]
@@ -586,6 +604,7 @@ mod tests {
         let mut rd = Reader::init(&bytes);
         let ssv = ServerSessionValue::read(&mut rd).unwrap();
         assert_eq!(ssv.get_encoding(), bytes);
+        assert_eq!(*ssv.to_zeroizing_vec(), bytes);
     }
 
     #[test]

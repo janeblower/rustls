@@ -1337,9 +1337,8 @@ impl ExpectFinished {
 
         let now = config.current_time()?;
 
-        let plain = Zeroizing::new(
-            get_server_session_value(suite, resumption, cx, &nonce, now, age_add).get_encoding(),
-        );
+        let plain = get_server_session_value(suite, resumption, cx, &nonce, now, age_add)
+            .to_zeroizing_vec();
 
         let stateless = config.ticketer.enabled();
         let (ticket, lifetime) = if stateless {
