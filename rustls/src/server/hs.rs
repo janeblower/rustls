@@ -194,6 +194,7 @@ impl ExtensionProcessing {
         // (We don't do reneg at all, but would support the secure version if we did.)
 
         use crate::msgs::base::PayloadU8;
+        use crate::msgs::handshake::SupportedEcPointFormats;
         let secure_reneg_offered = hello.renegotiation_info.is_some()
             || hello
                 .cipher_suites
@@ -215,6 +216,11 @@ impl ExtensionProcessing {
         if using_ems {
             self.extensions
                 .extended_master_secret_ack = Some(());
+        }
+
+        // Go crypto/tls answers the client's point formats, as some old OpenSSL requires.
+        if hello.ec_point_formats.is_some() {
+            self.extensions.ec_point_formats = Some(SupportedEcPointFormats { uncompressed: true });
         }
     }
 
