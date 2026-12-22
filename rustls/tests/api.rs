@@ -4789,7 +4789,7 @@ fn vectored_write_for_server_handshake_with_half_rtt_data() {
         // don't assert exact sizes here, to avoid a brittle test
         assert!(wrlen > 2400); // its pretty big (contains cert chain)
         assert_eq!(pipe.writevs.len(), 1); // only one writev
-        assert_eq!(pipe.writevs[0].len(), 5); // at least a server hello/ccs/cert/serverkx/0.5rtt data
+        assert_eq!(pipe.writevs[0].len(), 8); // server hello/ccs/ee/cert/cert-verify/finished/0.5rtt data x2
     }
 
     client.process_new_packets().unwrap();
@@ -4798,9 +4798,9 @@ fn vectored_write_for_server_handshake_with_half_rtt_data() {
     {
         let mut pipe = OtherSession::new(&mut client);
         let wrlen = server.write_tls(&mut pipe).unwrap();
-        // 2 tickets (in one flight)
-        assert_eq!(wrlen, 184);
-        assert_eq!(pipe.writevs, vec![vec![184]]);
+        // 2 tickets, a record each
+        assert_eq!(wrlen, 206);
+        assert_eq!(pipe.writevs, vec![vec![103, 103]]);
     }
 
     assert!(!server.is_handshaking());
@@ -4831,7 +4831,7 @@ fn check_half_rtt_does_not_work(server_config: ServerConfig) {
         // don't assert exact sizes here, to avoid a brittle test
         assert!(wrlen > 2400); // its pretty big (contains cert chain)
         assert_eq!(pipe.writevs.len(), 1); // only one writev
-        assert_eq!(pipe.writevs[0].len(), 3); // at least a server hello/ccs/cert/serverkx data, in one message
+        assert!(pipe.writevs[0].len() >= 6); // server hello/ccs/ee/[cert-request]/cert/cert-verify/finished
     }
 
     // client second flight
@@ -4845,8 +4845,8 @@ fn check_half_rtt_does_not_work(server_config: ServerConfig) {
     {
         let mut pipe = OtherSession::new(&mut client);
         let wrlen = server.write_tls(&mut pipe).unwrap();
-        assert_eq!(wrlen, 258);
-        assert_eq!(pipe.writevs, vec![vec![184, 42, 32]]);
+        assert_eq!(wrlen, 280);
+        assert_eq!(pipe.writevs, vec![vec![103, 103, 42, 32]]);
     }
 
     assert!(!server.is_handshaking());
@@ -6873,7 +6873,7 @@ fn test_client_sends_helloretryrequest() {
         let wrlen = server.write_tls(&mut pipe).unwrap();
         assert!(wrlen > 200);
         assert_eq!(pipe.writevs.len(), 1);
-        assert_eq!(pipe.writevs[0].len(), 2); // { server hello / encrypted exts / cert / cert-verify } / finished
+        assert_eq!(pipe.writevs[0].len(), 5); // server hello / encrypted exts / cert / cert-verify / finished
     }
 
     assert_eq!(
