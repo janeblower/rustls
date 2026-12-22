@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 pub(super) use client_hello::CompleteClientHelloHandling;
 use pki_types::{CertificateDer, UnixTime};
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 use super::hs::{self, HandshakeHashOrBuffer, ServerContext};
 use super::server_conn::ServerConnectionData;
@@ -126,12 +127,16 @@ mod client_hello {
                 self.config
                     .ticketer
                     .decrypt(ticket)
-                    .and_then(|plain| persist::ServerSessionValue::read_bytes(&plain).ok())
+                    .and_then(|plain| {
+                        persist::ServerSessionValue::read_bytes(&Zeroizing::new(plain)).ok()
+                    })
             } else {
                 self.config
                     .session_storage
                     .take(ticket)
-                    .and_then(|plain| persist::ServerSessionValue::read_bytes(&plain).ok())
+                    .and_then(|plain| {
+                        persist::ServerSessionValue::read_bytes(&Zeroizing::new(plain)).ok()
+                    })
             }
         }
 
@@ -1331,8 +1336,9 @@ impl ExpectFinished {
 
         let now = config.current_time()?;
 
-        let plain =
-            get_server_session_value(suite, resumption, cx, &nonce, now, age_add).get_encoding();
+        let plain = Zeroizing::new(
+            get_server_session_value(suite, resumption, cx, &nonce, now, age_add).get_encoding(),
+        );
 
         let stateless = config.ticketer.enabled();
         let (ticket, lifetime) = if stateless {
@@ -1344,7 +1350,7 @@ impl ExpectFinished {
             let id = rand::random_vec(secure_random, 32)?;
             let stored = config
                 .session_storage
-                .put(id.clone(), plain);
+                .put(id.clone(), plain.to_vec());
             if !stored {
                 trace!("resumption not available; not issuing ticket");
                 return Ok(());

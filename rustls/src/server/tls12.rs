@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 pub(super) use client_hello::CompleteClientHelloHandling;
 use pki_types::UnixTime;
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 use super::common::ActiveCertifiedKey;
 use super::hs::{self, ServerContext};
@@ -151,7 +152,7 @@ mod client_hello {
                         .session_storage
                         .get(client_hello.session_id.as_ref())
                 })
-                .and_then(|x| persist::ServerSessionValue::read_bytes(&x).ok())
+                .and_then(|x| persist::ServerSessionValue::read_bytes(&Zeroizing::new(x)).ok())
                 .filter(|resumedata| {
                     hs::can_resume(self.suite.into(), &cx.data.sni, self.using_ems, resumedata)
                 });
@@ -788,7 +789,9 @@ fn emit_ticket(
     ticketer: &dyn ProducesTickets,
     now: UnixTime,
 ) -> Result<(), Error> {
-    let plain = get_server_connection_value_tls12(secrets, using_ems, cx, now).get_encoding();
+    let plain = Zeroizing::new(
+        get_server_connection_value_tls12(secrets, using_ems, cx, now).get_encoding(),
+    );
 
     // If we can't produce a ticket for some reason, we can't
     // report an error. Send an empty one.
