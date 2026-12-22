@@ -7,7 +7,8 @@
 > - every handshake message goes in a record of its own, as Go writes them;
 > - a TLS 1.2 server answers the client's `ec_point_formats`;
 > - with `ignore_client_order = false` the server picks the cipher suite as Go does: its own
->   order, ChaCha20 first unless the CPU has AES-GCM and the client prefers AES-GCM; and the
+>   order, ChaCha20 first unless the CPU has AES-GCM and the first suite of the client's that Go
+>   knows is AES-GCM; and the
 >   TLS 1.3 key exchange group: post-quantum first, then one the client sent a share for, then
 >   its own order (TLS 1.2: the client's first);
 > - the first TLS 1.3 session ticket has an empty nonce and a TLS 1.2 ticket no lifetime hint.

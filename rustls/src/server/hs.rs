@@ -643,18 +643,8 @@ impl ExpectClientHello {
             suitable_suites_iter.find(|suite| client_suites.contains(&suite.suite()))
         } else {
             // Go crypto/tls's choice: the server's order, with ChaCha20 first unless this CPU
-            // has AES-GCM and the client's first suite known here is AES-GCM.
-            let aes_preferred = aes_gcm_in_hardware()
-                && client_suites
-                    .iter()
-                    .find_map(|id| {
-                        self.config
-                            .provider
-                            .cipher_suites
-                            .iter()
-                            .find(|suite| suite.suite() == *id)
-                    })
-                    .is_some_and(|suite| !is_chacha20(suite.suite()));
+            // has AES-GCM and the client's first suite Go knows is one of its `aesgcmCiphers`.
+            let aes_preferred = aes_gcm_in_hardware() && aes_gcm_first(client_suites);
             let mut suitable_suites = suitable_suites_iter.collect::<Vec<_>>();
             if !aes_preferred {
                 suitable_suites.sort_by_key(|suite| !is_chacha20(suite.suite()));
@@ -853,6 +843,47 @@ fn is_post_quantum(group: NamedGroup) -> bool {
     )
 }
 
+/// Go's `aesgcmCiphers`.
+const GO_AES_GCM: [CipherSuite; 6] = [
+    CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+    CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+    CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+    CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+    CipherSuite::TLS13_AES_128_GCM_SHA256,
+    CipherSuite::TLS13_AES_256_GCM_SHA384,
+];
+
+/// The other suites Go implements (`cipherSuites`, `cipherSuitesTLS13`).
+const GO_OTHERS: [CipherSuite; 19] = [
+    CipherSuite::TLS13_CHACHA20_POLY1305_SHA256,
+    CipherSuite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
+    CipherSuite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
+    CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,
+    CipherSuite::TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+    CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256,
+    CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA,
+    CipherSuite::TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA,
+    CipherSuite::TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA,
+    CipherSuite::TLS_RSA_WITH_AES_128_GCM_SHA256,
+    CipherSuite::TLS_RSA_WITH_AES_256_GCM_SHA384,
+    CipherSuite::TLS_RSA_WITH_AES_128_CBC_SHA256,
+    CipherSuite::TLS_RSA_WITH_AES_128_CBC_SHA,
+    CipherSuite::TLS_RSA_WITH_AES_256_CBC_SHA,
+    CipherSuite::TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,
+    CipherSuite::TLS_RSA_WITH_3DES_EDE_CBC_SHA,
+    CipherSuite::TLS_RSA_WITH_RC4_128_SHA,
+    CipherSuite::TLS_ECDHE_RSA_WITH_RC4_128_SHA,
+    CipherSuite::TLS_ECDHE_ECDSA_WITH_RC4_128_SHA,
+];
+
+/// Go's `isAESGCMPreferred`, but for the hardware.
+fn aes_gcm_first(client_suites: &[CipherSuite]) -> bool {
+    client_suites
+        .iter()
+        .find(|id| GO_AES_GCM.contains(id) || GO_OTHERS.contains(id))
+        .is_some_and(|id| GO_AES_GCM.contains(id))
+}
+
 fn is_chacha20(suite: CipherSuite) -> bool {
     matches!(
         suite,
@@ -871,4 +902,26 @@ fn aes_gcm_in_hardware() -> bool {
         && std::arch::is_aarch64_feature_detected!("pmull");
     #[allow(unreachable_code)]
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aes_gcm_first_skips_only_what_go_does_not_know() {
+        use CipherSuite::*;
+        let grease = CipherSuite::from(0x0a0a);
+        assert!(aes_gcm_first(&[grease, TLS13_AES_128_GCM_SHA256]));
+        assert!(!aes_gcm_first(&[
+            TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA,
+            TLS13_AES_128_GCM_SHA256
+        ]));
+        assert!(!aes_gcm_first(&[
+            TLS_RSA_WITH_AES_128_GCM_SHA256,
+            TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256
+        ]));
+        assert!(!aes_gcm_first(&[TLS13_CHACHA20_POLY1305_SHA256]));
+        assert!(!aes_gcm_first(&[grease]));
+    }
 }

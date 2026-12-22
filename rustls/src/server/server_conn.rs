@@ -304,7 +304,7 @@ pub struct ServerConfig {
     ///
     /// Otherwise (this fork) choose as Go crypto/tls does: the server list, with
     /// ChaCha20 suites first unless this CPU has AES-GCM and the client's first
-    /// suite known here is AES-GCM.
+    /// suite that Go knows is an AES-GCM one.
     pub ignore_client_order: bool,
 
     /// The maximum size of plaintext input to be emitted in a single TLS record.
